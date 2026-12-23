@@ -6,19 +6,18 @@ pub fn dataHome(allocator: std.mem.Allocator, env: []const []const u8) ![]const 
     if (value) |val| {
         const trimmed: ?[]const u8 = normalizeAbsPath(val);
         if (trimmed) |good| {
-            return good;
-        }
-    } else {
-        const home = getEnv(env, "HOME");
-        if (home) |homeValue| {
-            const homePath = normalizeAbsPath(homeValue);
-            if (homePath == null) return error.InvalidHomePath;
-            const ch: []const u8 = if (std.mem.eql(u8, homePath.?, "/")) "" else "/";
-            return try std.fmt.allocPrint(allocator, "{s}{s}.local/share", .{ homePath.?, ch });
+            return try allocator.dupe(u8, good);
         }
     }
+    const home = getEnv(env, "HOME");
+    if (home) |homeValue| {
+        const homePath = normalizeAbsPath(homeValue);
+        if (homePath == null) return error.InvalidHome;
+        const ch: []const u8 = if (std.mem.eql(u8, homePath.?, "/")) "" else "/";
+        return try std.fmt.allocPrint(allocator, "{s}{s}.local/share", .{ homePath.?, ch });
+    }
 
-    return error.UnknownError;
+    return error.InvalidHome;
 }
 
 pub fn configHome() void {}
