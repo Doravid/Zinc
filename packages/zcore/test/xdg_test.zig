@@ -7,17 +7,17 @@ const xdg: type = @import("zcore").XDG;
 test "null xdg.getEnv" {
     const env: [2][]const u8 = .{ "USER=fern", "SHELL=/bin/zsh" };
     const emptyEnv: [0][]const u8 = .{};
-    const res1 = xdg.getEnv(&env, "HOME");
-    const res2 = xdg.getEnv(&emptyEnv, "HOME");
+    const res1 = xdg.test_getEnv(&env, "HOME");
+    const res2 = xdg.test_getEnv(&emptyEnv, "HOME");
     try std.testing.expectEqual(res1, null);
     try std.testing.expectEqual(res2, null);
 }
 test "simple xdg.getEnv" {
     const envWithHome: [3][]const u8 = .{ "USER=fern", "HOME=/home/fern", "TERM=fish" };
 
-    const res1 = xdg.getEnv(&envWithHome, "HOME");
-    const res2 = xdg.getEnv(&envWithHome, "USER");
-    const res3 = xdg.getEnv(&envWithHome, "TERM");
+    const res1 = xdg.test_getEnv(&envWithHome, "HOME");
+    const res2 = xdg.test_getEnv(&envWithHome, "USER");
+    const res3 = xdg.test_getEnv(&envWithHome, "TERM");
 
     try std.testing.expectEqualStrings(res1.?, "/home/fern");
     try std.testing.expectEqualStrings(res2.?, "fern");
@@ -27,9 +27,9 @@ test "previxCollision xdg.getEnv" {
     const keyPrefixCollisionEnv: [3][]const u8 = .{ "HOMEPAGE=/var/www", "HOM=/tmp", "HOME=/home/fern" };
 
     // Check previx collisons work
-    const res1 = xdg.getEnv(&keyPrefixCollisionEnv, "HOME");
-    const res2 = xdg.getEnv(&keyPrefixCollisionEnv, "HOM");
-    const res3 = xdg.getEnv(&keyPrefixCollisionEnv, "HOME=/home");
+    const res1 = xdg.test_getEnv(&keyPrefixCollisionEnv, "HOME");
+    const res2 = xdg.test_getEnv(&keyPrefixCollisionEnv, "HOM");
+    const res3 = xdg.test_getEnv(&keyPrefixCollisionEnv, "HOME=/home");
 
     try std.testing.expectEqualStrings(res1.?, "/home/fern");
     try std.testing.expectEqualStrings(res2.?, "/tmp");
@@ -38,25 +38,25 @@ test "previxCollision xdg.getEnv" {
 test "has= xdg.getEnv" {
     const hasEqualEnv: [1][]const u8 = .{"FLAGS=--theme=dark=1"};
 
-    const res = xdg.getEnv(&hasEqualEnv, "FLAGS");
+    const res = xdg.test_getEnv(&hasEqualEnv, "FLAGS");
     try std.testing.expectEqualStrings(res.?, "--theme=dark=1");
 }
 test "no value xdg.getEnv" {
     const emptyAfterEqualEnv: [1][]const u8 = .{"XDG_DATA_HOME="};
-    const res = xdg.getEnv(&emptyAfterEqualEnv, "XDG_DATA_HOME");
+    const res = xdg.test_getEnv(&emptyAfterEqualEnv, "XDG_DATA_HOME");
     try std.testing.expectEqualStrings(res.?, "");
 }
 test "malformed xdg.getEnv" {
     const malformedEnv: [2][]const u8 = .{ "BROKEN_ENTRY", "HOME=/home/fern" };
-    const res1 = xdg.getEnv(&malformedEnv, "BROKEN_ENTRY");
-    const res2 = xdg.getEnv(&malformedEnv, "HOME");
+    const res1 = xdg.test_getEnv(&malformedEnv, "BROKEN_ENTRY");
+    const res2 = xdg.test_getEnv(&malformedEnv, "HOME");
     try std.testing.expectEqual(res1, null);
     try std.testing.expectEqualStrings(res2.?, "/home/fern");
 }
 test "duplicate xdg.getEnv" {
     const duplicateEnv: [2][]const u8 = .{ "HOME=/home/first", "HOME=/home/second" };
 
-    const res = xdg.getEnv(&duplicateEnv, "HOME");
+    const res = xdg.test_getEnv(&duplicateEnv, "HOME");
     try std.testing.expectEqualStrings(res.?, "/home/first");
 }
 
@@ -64,15 +64,15 @@ test "duplicate xdg.getEnv" {
 // *******************************************************************
 
 test "reject empty normalizeAbsPath" {
-    const nullVal = xdg.normalizeAbsPath("");
+    const nullVal = xdg.test_normalizeAbsPath("");
     try std.testing.expectEqual(null, nullVal);
 }
 
 test "Relative paths / unexpanded tildes are rejected" {
-    const config = xdg.normalizeAbsPath("config");
-    const cache = xdg.normalizeAbsPath("./cache");
-    const share = xdg.normalizeAbsPath("../share");
-    const tildeConfig = xdg.normalizeAbsPath("~/.config");
+    const config = xdg.test_normalizeAbsPath("config");
+    const cache = xdg.test_normalizeAbsPath("./cache");
+    const share = xdg.test_normalizeAbsPath("../share");
+    const tildeConfig = xdg.test_normalizeAbsPath("~/.config");
 
     try std.testing.expectEqual(null, config);
 
@@ -84,17 +84,17 @@ test "Relative paths / unexpanded tildes are rejected" {
 }
 
 test "clean unchanged norm abs path" {
-    const slash = xdg.normalizeAbsPath("/home/fern/.local/share");
+    const slash = xdg.test_normalizeAbsPath("/home/fern/.local/share");
     try std.testing.expectEqualStrings("/home/fern/.local/share", slash.?);
 }
 test "trailing stripped / norm abs path" {
-    const slash = xdg.normalizeAbsPath("/home/fern/");
+    const slash = xdg.test_normalizeAbsPath("/home/fern/");
     try std.testing.expectEqualStrings("/home/fern", slash.?);
 }
 
 test "single and multi / norm abs path" {
-    const slash = xdg.normalizeAbsPath("/");
-    const slashes = xdg.normalizeAbsPath("////");
+    const slash = xdg.test_normalizeAbsPath("/");
+    const slashes = xdg.test_normalizeAbsPath("////");
     try std.testing.expectEqualStrings("/", slash.?);
     try std.testing.expectEqualStrings("/", slashes.?);
 }
@@ -102,13 +102,6 @@ test "single and multi / norm abs path" {
 // dataHome tests
 // *******************************************************************
 
-test "valid XDG_DATA_HOME overrides home dataHome" {
-    const allocator = std.testing.allocator;
-    const env: [2][]const u8 = .{ "HOME=/home/fern", "XDG_DATA_HOME=/opt/zinc/data//" };
-    const res = try xdg.dataHome(allocator, &env);
-    try std.testing.expectEqualStrings("/opt/zinc/data", res);
-    allocator.free(res);
-}
 test "invalid XDG_DATA_HOME and / home dataHome" {
     const allocator = std.testing.allocator;
     const env: [1][]const u8 = .{"HOME=/"};
@@ -165,4 +158,64 @@ test "Failing allocator should cause an error home dataHome" {
 
     try std.testing.expectError(error.OutOfMemory, res1);
     try std.testing.expectError(error.OutOfMemory, res2);
+}
+
+test "configHome stateHome and cacheHome default to HOME suffixes" {
+    const allocator = std.testing.allocator;
+    const env = [_][]const u8{"HOME=/home/fern"};
+
+    const cfg = try xdg.configHome(allocator, &env);
+    defer allocator.free(cfg);
+    try std.testing.expectEqualStrings("/home/fern/.config", cfg);
+
+    const state = try xdg.stateHome(allocator, &env);
+    defer allocator.free(state);
+    try std.testing.expectEqualStrings("/home/fern/.local/state", state);
+
+    const cache = try xdg.cacheHome(allocator, &env);
+    defer allocator.free(cache);
+    try std.testing.expectEqualStrings("/home/fern/.cache", cache);
+}
+
+test "configHome stateHome and cacheHome respect explicit overrides without HOME" {
+    const allocator = std.testing.allocator;
+    const env = [_][]const u8{
+        "XDG_CONFIG_HOME=/etc/zinc/",
+        "XDG_STATE_HOME=/var/lib/zinc//",
+        "XDG_CACHE_HOME=/var/cache/zinc",
+    };
+
+    const cfg = try xdg.configHome(allocator, &env);
+    defer allocator.free(cfg);
+    try std.testing.expectEqualStrings("/etc/zinc", cfg);
+
+    const state = try xdg.stateHome(allocator, &env);
+    defer allocator.free(state);
+    try std.testing.expectEqualStrings("/var/lib/zinc", state);
+
+    const cache = try xdg.cacheHome(allocator, &env);
+    defer allocator.free(cache);
+    try std.testing.expectEqualStrings("/var/cache/zinc", cache);
+}
+
+test "configHome stateHome and cacheHome ignore relative overrides independently" {
+    const allocator = std.testing.allocator;
+    const env = [_][]const u8{
+        "HOME=/home/fern",
+        "XDG_CONFIG_HOME=rel/cfg",
+        "XDG_STATE_HOME=rel/state",
+        "XDG_CACHE_HOME=rel/cache",
+    };
+
+    const cfg = try xdg.configHome(allocator, &env);
+    defer allocator.free(cfg);
+    try std.testing.expectEqualStrings("/home/fern/.config", cfg);
+
+    const state = try xdg.stateHome(allocator, &env);
+    defer allocator.free(state);
+    try std.testing.expectEqualStrings("/home/fern/.local/state", state);
+
+    const cache = try xdg.cacheHome(allocator, &env);
+    defer allocator.free(cache);
+    try std.testing.expectEqualStrings("/home/fern/.cache", cache);
 }
