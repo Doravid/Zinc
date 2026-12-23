@@ -7,32 +7,35 @@ I will use AI to plan, and maybe write tests. And I will probably succumb at som
 
 ## Road Map (AI Generated for now)
 
-Order | Wave | Project |  Difficulty Pure-Zig Rewrite Of
-01 | ## Wave1 | zcore (Event Loop & XDG Specs) | 2/10 glib event loop, XDG basedir/desktop parsers
-02 | ## Wave1 | zwayland-wire (Wayland Scanner & Wire) | 4/10 libwayland-client, libwayland-server
-03 | ## Wave1 | zdbus (D-Bus Wire Protocol) | 5/10 libdbus, sd-bus
-04 | ## Wave1 | zinput (Hotplug & Input Stack) | 7/10 libudev, libevdev, libinput
-05 | ## Wave1 | zxkb (Keymap Compiler & State) | 8/10 libxkbcommon
-06 | ## Wave2 | zimage (Image & SVG Rasterizer) | 5/10 libpng, libjpeg, librsvg / PlutoSVG
-07 | ## Wave2 | zcanvas (2D SIMD & GPU Renderer) | 6/10 Pixman, Cairo
-08 | ## Wave2 | zfont (TTF Parser & Glyph Atlas) | 7/10 Fontconfig, FreeType
-09 | ## Wave2 | zdrm (Kernel DRM/KMS & Buffers) | 8/10 libdrm, wlroots DRM backend
-10 | ## Wave3 | zsettingsd (Config & Hardware Daemon) | 4/10 dconf, gnome-settings-daemon
-11 | ## Wave3 | zmedia (PipeWire Native Client) | 7/10 libpipewire SPA wire protocol
-12 | ## Wave3 | zui (Widget Toolkit & AT-SPI2 A11y) | 8/10 GTK4, Qt, libatk-bridge
-13 | ## Wave3 | zcomp (Wayland Compositor & WM) | 9/10 wlroots, Mutter, KWin
-14 | ## Wave4 | znotifyd (Notification Daemon) | 3/10 mako, dunst
-15 | ## Wave4 | zauthd (Polkit Agent & Keyring) | 6/10 polkit-gnome, gnome-keyring
-16 | ## Wave4 | zlogin (Display & Session Manager) | 6/10 GDM / SDDM, libpam glue
-17 | ## Wave4 | zshell (Panels, Launcher & Lock Screen) | 6/10 gnome-shell, plasmashell
-18 | ## Wave4 | zportal (XDG Desktop Portal Backend) | 7/10 xdg-desktop-portal-wlr / -gtk
-19 | ## Wave5 | zshot & ztop (Screenshot & Monitor) | 3/10 grim + slurp, gnome-system-monitor
-20 | ## Wave5 | zcontrol (System Settings GUI)  |5/10 gnome-control-center
-21 | ## Wave5 | zfiles (File Manager & Automounter) | 7/10 Nautilus / Dolphin, GVfs basics
-22 | ## Wave5 | zterm (Terminal Emulator)  |7/10 libvte, libghostty-vt
-23 | ## Wave5 | zime (Input Method Framework) | 8/10 IBus / Fcitx5 UI & protocol glue
-24 | ## Wave5 | zshaper (OpenType Shaper & BiDi) | 10/10 HarfBuzz, FriBidi
-25 | Optional | zxwayland (Pure-Zig X11 Bridge) | 10/10 Xwayland C binary
+## Road Map (AI Generated for now)
+
+| Order | Wave     | Project                                 | Difficulty | Pure-Zig Rewrite Of                         |
+| :---: | :------- | :-------------------------------------- | :--------: | :------------------------------------------ |
+| 01    | Wave 1   | zcore (Event Loop & XDG Specs)          | 2/10       | glib event loop, XDG basedir/desktop parsers |
+| 02    | Wave 1   | zwayland-wire (Wayland Scanner & Wire)  | 4/10       | libwayland-client, libwayland-server        |
+| 03    | Wave 1   | zdbus (D-Bus Wire Protocol)             | 5/10       | libdbus, sd-bus                             |
+| 04    | Wave 1   | zinput (Hotplug & Input Stack)          | 7/10       | libudev, libevdev, libinput                 |
+| 05    | Wave 1   | zxkb (Keymap Compiler & State)          | 8/10       | libxkbcommon                                |
+| 06    | Wave 2   | zimage (Image & SVG Rasterizer)         | 5/10       | libpng, libjpeg, librsvg / PlutoSVG         |
+| 07    | Wave 2   | zcanvas (2D SIMD & GPU Renderer)        | 6/10       | Pixman, Cairo                               |
+| 08    | Wave 2   | zfont (TTF Parser & Glyph Atlas)        | 7/10       | Fontconfig, FreeType                        |
+| 09    | Wave 2   | zdrm (Kernel DRM/KMS & Buffers)         | 8/10       | libdrm, wlroots DRM backend                 |
+| 10    | Wave 3   | zsettingsd (Config & Hardware Daemon)   | 4/10       | dconf, gnome-settings-daemon                |
+| 11    | Wave 3   | zmedia (PipeWire Native Client)         | 7/10       | libpipewire SPA wire protocol               |
+| 12    | Wave 3   | zui (Widget Toolkit & AT-SPI2 A11y)     | 8/10       | GTK4, Qt, libatk-bridge                     |
+| 13    | Wave 3   | zcomp (Wayland Compositor & WM)         | 9/10       | wlroots, Mutter, KWin                       |
+| 14    | Wave 4   | znotifyd (Notification Daemon)          | 3/10       | mako, dunst                                 |
+| 15    | Wave 4   | zauthd (Polkit Agent & Keyring)         | 6/10       | polkit-gnome, gnome-keyring                 |
+| 16    | Wave 4   | zlogin (Display & Session Manager)      | 6/10       | GDM / SDDM, libpam glue                     |
+| 17    | Wave 4   | zshell (Panels, Launcher & Lock Screen) | 6/10       | gnome-shell, plasmashell                    |
+| 18    | Wave 4   | zportal (XDG Desktop Portal Backend)    | 7/10       | xdg-desktop-portal-wlr / -gtk               |
+| 19    | Wave 5   | zshot & ztop (Screenshot & Monitor)     | 3/10       | grim + slurp, gnome-system-monitor          |
+| 20    | Wave 5   | zcontrol (System Settings GUI)          | 5/10       | gnome-control-center                        |
+| 21    | Wave 5   | zfiles (File Manager & Automounter)     | 7/10       | Nautilus / Dolphin, GVfs basics             |
+| 22    | Wave 5   | zterm (Terminal Emulator)               | 7/10       | libvte, libghostty-vt                       |
+| 23    | Wave 5   | zime (Input Method Framework)           | 8/10       | IBus / Fcitx5 UI & protocol glue            |
+| 24    | Wave 5   | zshaper (OpenType Shaper & BiDi)        | 10/10      | HarfBuzz, FriBidi                           |
+| 25    | Optional | zxwayland (Pure-Zig X11 Bridge)         | 10/10      | Xwayland C binary                           |
 
 ## Wave1: Zero-Dependency Wire Protocols & OS Plumbing
 
