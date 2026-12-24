@@ -219,3 +219,200 @@ test "configHome stateHome and cacheHome ignore relative overrides independently
     defer allocator.free(cache);
     try std.testing.expectEqualStrings("/home/fern/.cache", cache);
 }
+
+// Test the parese path list
+// *******************************
+
+test "empty input returns an empty slice" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const res = try xdg.parsePathList(arena.allocator(), "");
+
+    try std.testing.expectEqual(res.len, 0);
+}
+test "Single valid path is normalized and owned" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const res = try xdg.parsePathList(arena.allocator(), "/usr/share//");
+
+    try std.testing.expectEqual(res.len, 1);
+    try std.testing.expectEqualStrings(res[0], "/usr/share");
+}
+test "Multiple colon-separated paths preserve priority order" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const res = try xdg.parsePathList(arena.allocator(), "/var/lib/flatpak/exports/share/:/usr/local/share:/usr/share///");
+
+    try std.testing.expectEqual(res.len, 3);
+    try std.testing.expectEqualStrings(res[0], "/var/lib/flatpak/exports/share");
+    try std.testing.expectEqualStrings(res[1], "/usr/local/share");
+    try std.testing.expectEqualStrings(res[2], "/usr/share");
+}
+test "Empty segments from leading, trailing, or consecutive colons are skipped" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const res = try xdg.parsePathList(arena.allocator(), "::/usr/local/share:::/usr/share:");
+    const res2 = try xdg.parsePathList(arena.allocator(), ":::");
+
+    try std.testing.expectEqual(res.len, 2);
+    try std.testing.expectEqualStrings(res[0], "/usr/local/share");
+    try std.testing.expectEqualStrings(res[1], "/usr/share");
+
+    try std.testing.expectEqual(res2.len, 0);
+}
+test "Relative paths and unexpanded tildes are skipped without dropping valid neighbors" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const res = try xdg.parsePathList(arena.allocator(), "relative/dir:/opt/zinc/share:./local:~/.local/share:/usr/share");
+    const res2 = try xdg.parsePathList(arena.allocator(), "only/relative:../paths");
+
+    try std.testing.expectEqual(res.len, 2);
+    try std.testing.expectEqualStrings(res[0], "/opt/zinc/share");
+    try std.testing.expectEqualStrings(res[1], "/usr/share");
+
+    try std.testing.expectEqual(res2.len, 0);
+}
+test "Duplicate paths collapse to their first occurrence after normalization" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const res = try xdg.parsePathList(arena.allocator(), "/usr/local/share:/usr/share/:/usr/local/share//:/usr/share:/opt/share");
+
+    try std.testing.expectEqual(res.len, 3);
+    try std.testing.expectEqualStrings(res[0], "/usr/local/share");
+    try std.testing.expectEqualStrings(res[1], "/usr/share");
+    try std.testing.expectEqualStrings(res[2], "/opt/share");
+}
+test "mid-parse dOutOfMemory rolls back partial allocations with zero leaks" {
+    const input = "/first/path:/second/path:/third/path";
+    for (0..4) |fail_index| {
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{
+            .fail_index = fail_index,
+        });
+        try std.testing.expectError(
+            error.OutOfMemory,
+            xdg.parsePathList(failing.allocator(), input),
+        );
+    }
+}
+
+test "mid-parse OutOfMemory rolls back partial allocations with zero leaks" {
+    const Runner = struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            const paths = try xdg.parsePathList(allocator, "/first/path:/second/path:/third/path");
+            defer {
+                for (paths) |p| allocator.free(p);
+                allocator.free(paths);
+            }
+            try std.testing.expectEqual(@as(usize, 3), paths.len);
+        }
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Runner.run, .{});
+}
+
+// dataDirs
+// *******************************
+
+test "unset vars" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+
+    const env: [1][]const u8 = .{"KEY=VALUE"};
+    const dataDirsResult = try xdg.dataDirs(arena.allocator(), &env);
+    const configDirsResult = try xdg.configDirs(arena.allocator(), &env);
+    defer arena.deinit();
+
+    try std.testing.expectEqual(2, dataDirsResult.len);
+    try std.testing.expectEqualStrings("/usr/local/share", dataDirsResult[0]);
+    try std.testing.expectEqualStrings("/usr/share", dataDirsResult[1]);
+
+    try std.testing.expectEqual(1, configDirsResult.len);
+    try std.testing.expectEqualStrings("/etc/xdg", configDirsResult[0]);
+}
+test "Colon-only values fall back to defaults" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+
+    const env: [2][]const u8 = .{ "XDG_DATA_DIRS=:::", "XDG_CONFIG_DIRS=:::" };
+    const dataDirsResult = try xdg.dataDirs(arena.allocator(), &env);
+    const configDirsResult = try xdg.configDirs(arena.allocator(), &env);
+    defer arena.deinit();
+
+    try std.testing.expectEqual(2, dataDirsResult.len);
+    try std.testing.expectEqualStrings("/usr/local/share", dataDirsResult[0]);
+    try std.testing.expectEqualStrings("/usr/share", dataDirsResult[1]);
+
+    try std.testing.expectEqual(1, configDirsResult.len);
+    try std.testing.expectEqualStrings("/etc/xdg", configDirsResult[0]);
+}
+test "All-relative values fall back to defaults" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+
+    const env: [2][]const u8 = .{ "XDG_DATA_DIRS=rel/one:./two:~/three", "XDG_CONFIG_DIRS=rel/one:./two:~/three" };
+    const dataDirsResult = try xdg.dataDirs(arena.allocator(), &env);
+    const configDirsResult = try xdg.configDirs(arena.allocator(), &env);
+    defer arena.deinit();
+
+    try std.testing.expectEqual(2, dataDirsResult.len);
+    try std.testing.expectEqualStrings("/usr/local/share", dataDirsResult[0]);
+    try std.testing.expectEqualStrings("/usr/share", dataDirsResult[1]);
+
+    try std.testing.expectEqual(1, configDirsResult.len);
+    try std.testing.expectEqualStrings("/etc/xdg", configDirsResult[0]);
+}
+
+test "Valid overrides replace defaults while filtering bad neighbors" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+
+    const env: [2][]const u8 = .{ "XDG_DATA_DIRS=/var/lib/flatpak/share/:rel/bad:/usr/share//", "XDG_CONFIG_DIRS=/opt/zinc/etc:/etc/xdg/" };
+    const dataDirsResult = try xdg.dataDirs(arena.allocator(), &env);
+    const configDirsResult = try xdg.configDirs(arena.allocator(), &env);
+    defer arena.deinit();
+
+    try std.testing.expectEqual(2, dataDirsResult.len);
+    try std.testing.expectEqualStrings("/var/lib/flatpak/share", dataDirsResult[0]);
+    try std.testing.expectEqualStrings("/usr/share", dataDirsResult[1]);
+
+    try std.testing.expectEqual(2, configDirsResult.len);
+    try std.testing.expectEqualStrings("/opt/zinc/etc", configDirsResult[0]);
+    try std.testing.expectEqualStrings("/etc/xdg", configDirsResult[1]);
+}
+
+test "configDirs allocation failures clean up on both override and fallback paths" {
+    const cases: [2][]const []const u8 = .{
+        &.{"XDG_CONFIG_DIRS=/a:/b"},
+        &.{},
+    };
+
+    for (cases) |env| {
+        for (0..4) |fail_index| {
+            var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{
+                .fail_index = fail_index,
+            });
+            const alloc = failing.allocator();
+
+            if (xdg.configDirs(alloc, env)) |paths| {
+                defer {
+                    for (paths) |p| alloc.free(p);
+                    alloc.free(paths);
+                }
+                try std.testing.expect(!failing.has_induced_failure);
+            } else |err| {
+                try std.testing.expectEqual(error.OutOfMemory, err);
+            }
+        }
+    }
+}

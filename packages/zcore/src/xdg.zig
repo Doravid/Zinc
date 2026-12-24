@@ -17,6 +17,32 @@ pub fn stateHome(allocator: std.mem.Allocator, env: []const []const u8) ![]u8 {
 pub fn cacheHome(allocator: std.mem.Allocator, env: []const []const u8) ![]u8 {
     return genericHome(allocator, env, "XDG_CACHE_HOME", ".cache");
 }
+pub fn parsePathList(allocator: std.mem.Allocator, raw: []const u8) error{OutOfMemory}![][]u8 {
+    if (raw.len == 0) return &.{};
+    var iter = std.mem.tokenizeAny(u8, raw, ":");
+
+    var seen: std.array_hash_map.String(void) = .empty;
+    defer seen.deinit(allocator);
+
+    var list: std.ArrayList([]u8) = .empty;
+    errdefer {
+        for (list.items) |p| allocator.free(p);
+        list.deinit(allocator);
+    }
+
+    while (iter.next()) |rawPath| {
+        if (normalizeAbsPath(rawPath)) |cleanPath| {
+            if (!seen.contains(cleanPath)) {
+                const duped = try allocator.dupe(u8, cleanPath);
+                errdefer allocator.free(duped);
+                try seen.put(allocator, duped, {});
+                try list.append(allocator, duped);
+            }
+        }
+    }
+
+    return try list.toOwnedSlice(allocator);
+}
 
 fn getEnv(env: []const []const u8, key: []const u8) ?[]const u8 {
     for (env) |envPair| {
@@ -27,6 +53,7 @@ fn getEnv(env: []const []const u8, key: []const u8) ?[]const u8 {
             }
         }
     }
+
     return null;
 }
 
@@ -65,4 +92,22 @@ pub fn normalizeAbsPath(path: []const u8) ?[]const u8 {
     }
 
     return path;
+}
+
+pub fn dataDirs(allocator: std.mem.Allocator, env: []const []const u8) error{OutOfMemory}![][]u8 {
+    return resolveSystemDirs(allocator, env, "XDG_DATA_DIRS", "/usr/local/share:/usr/share");
+}
+pub fn configDirs(allocator: std.mem.Allocator, env: []const []const u8) error{OutOfMemory}![][]u8 {
+    return resolveSystemDirs(allocator, env, "XDG_CONFIG_DIRS", "/etc/xdg");
+}
+
+fn resolveSystemDirs(allocator: std.mem.Allocator, env: []const []const u8, key: []const u8, defaultPathList: []const u8) error{OutOfMemory}![][]u8 {
+    const dirs = getEnv(env, key) orelse defaultPathList;
+    const pathList = try parsePathList(allocator, dirs);
+    if (pathList.len > 0) {
+        return pathList;
+    } else {
+        allocator.free(pathList);
+        return try parsePathList(allocator, defaultPathList);
+    }
 }
