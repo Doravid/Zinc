@@ -416,3 +416,167 @@ test "configDirs allocation failures clean up on both override and fallback path
         }
     }
 }
+
+// findConfigFile
+// ********************************
+
+test "Rejects malformed or traversal subpaths" {
+    const allo = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allo);
+    const arenaAllocator = arena.allocator();
+    const env: [1][]const u8 = .{"KEY=HOME"};
+
+    try std.testing.expectEqual(error.InvalidSubpath, xdg.findConfigFile(arenaAllocator, &env, ""));
+    try std.testing.expectEqual(error.InvalidSubpath, xdg.findConfigFile(arenaAllocator, &env, "/zinc/rc"));
+    try std.testing.expectEqual(error.InvalidSubpath, xdg.findConfigFile(arenaAllocator, &env, "zinc/rc/"));
+    try std.testing.expectEqual(error.InvalidSubpath, xdg.findConfigFile(arenaAllocator, &env, "zinc//rc"));
+    try std.testing.expectEqual(error.InvalidSubpath, xdg.findConfigFile(arenaAllocator, &env, "./rc"));
+    try std.testing.expectEqual(error.InvalidSubpath, xdg.findConfigFile(arenaAllocator, &env, "zinc/../rc"));
+    try std.testing.expectError(error.InvalidSubpath, xdg.findConfigFile(arenaAllocator, &env, "zinc/\x00rc"));
+}
+
+test "findConfigFile returns null when no base directory contains the file" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "home_config");
+    try tmp.dir.createDirPath(io, "sys_config");
+
+    var setup_arena = std.heap.ArenaAllocator.init(gpa);
+    defer setup_arena.deinit();
+    const arena = setup_arena.allocator();
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    const home_path = try std.Io.Dir.path.join(arena, &.{ root, "home_config" });
+    const sys_path = try std.Io.Dir.path.join(arena, &.{ root, "sys_config" });
+    const missing_path = try std.Io.Dir.path.join(arena, &.{ root, "missing_config" });
+
+    const env: [2][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_CONFIG_HOME={s}", .{home_path}),
+        try std.fmt.allocPrint(arena, "XDG_CONFIG_DIRS={s}:{s}", .{ missing_path, sys_path }),
+    };
+
+    const found = try xdg.findConfigFile(gpa, &env, "zinc/rc");
+    try std.testing.expectEqual(@as(?[]u8, null), found);
+}
+
+test "Skips matching directory names and follows file symlinks" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "user_cfg/zinc/rc");
+    try tmp.dir.createDirPath(io, "sys_low/zinc");
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "real_rc",
+        .data = "key=value\n",
+    });
+
+    var setup_arena = std.heap.ArenaAllocator.init(gpa);
+    defer setup_arena.deinit();
+    const arena = setup_arena.allocator();
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    const real_file = try std.Io.Dir.path.join(arena, &.{ root, "real_rc" });
+    try tmp.dir.symLink(io, real_file, "sys_low/zinc/rc", .{});
+
+    const user_cfg = try std.Io.Dir.path.join(arena, &.{ root, "user_cfg" });
+    const sys_low = try std.Io.Dir.path.join(arena, &.{ root, "sys_low" });
+    const expected = try std.Io.Dir.path.join(arena, &.{ sys_low, "zinc/rc" });
+
+    const env: [2][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_CONFIG_HOME={s}", .{user_cfg}),
+        try std.fmt.allocPrint(arena, "XDG_CONFIG_DIRS={s}", .{sys_low}),
+    };
+
+    const found = (try xdg.findConfigFile(gpa, &env, "zinc/rc")) orelse return error.TestUnexpectedResult;
+    defer gpa.free(found);
+
+    try std.testing.expectEqualStrings(expected, found);
+}
+
+test "Falls through to configDirs when HOME is missing" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "sys_cfg/zinc");
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "sys_cfg/zinc/rc",
+        .data = "key=value\n",
+    });
+
+    var setup_arena = std.heap.ArenaAllocator.init(gpa);
+    defer setup_arena.deinit();
+    const arena = setup_arena.allocator();
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    const sys_cfg = try std.Io.Dir.path.join(arena, &.{ root, "sys_cfg" });
+    const expected = try std.Io.Dir.path.join(arena, &.{ sys_cfg, "zinc/rc" });
+
+    const env: [1][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_CONFIG_DIRS={s}", .{sys_cfg}),
+    };
+
+    const found = (try xdg.findConfigFile(gpa, &env, "zinc/rc")) orelse return error.TestUnexpectedResult;
+    defer gpa.free(found);
+
+    try std.testing.expectEqualStrings(expected, found);
+}
+
+test "Mid-lookup OutOfMemory cleans up candidate buffers" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "user_cfg");
+    try tmp.dir.createDirPath(io, "sys_first");
+    try tmp.dir.createDirPath(io, "sys_second/zinc");
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "sys_second/zinc/rc",
+        .data = "key=value\n",
+    });
+
+    var setup_arena = std.heap.ArenaAllocator.init(gpa);
+    defer setup_arena.deinit();
+    const arena = setup_arena.allocator();
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    const user_cfg = try std.Io.Dir.path.join(arena, &.{ root, "user_cfg" });
+    const sys_first = try std.Io.Dir.path.join(arena, &.{ root, "sys_first" });
+    const sys_second = try std.Io.Dir.path.join(arena, &.{ root, "sys_second" });
+    const expected = try std.Io.Dir.path.join(arena, &.{ sys_second, "zinc/rc" });
+
+    const env: [2][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_CONFIG_HOME={s}", .{user_cfg}),
+        try std.fmt.allocPrint(arena, "XDG_CONFIG_DIRS={s}:{s}", .{ sys_first, sys_second }),
+    };
+
+    var fail_index: usize = 0;
+    while (true) : (fail_index += 1) {
+        var failing = std.testing.FailingAllocator.init(gpa, .{
+            .fail_index = fail_index,
+        });
+        const alloc = failing.allocator();
+
+        if (xdg.findConfigFile(alloc, &env, "zinc/rc")) |maybe_path| {
+            defer if (maybe_path) |p| alloc.free(p);
+            try std.testing.expect(!failing.has_induced_failure);
+            try std.testing.expect(fail_index > 0);
+            const path = maybe_path orelse return error.TestUnexpectedResult;
+            try std.testing.expectEqualStrings(expected, path);
+            break;
+        } else |err| {
+            try std.testing.expectEqual(error.OutOfMemory, err);
+        }
+    }
+}

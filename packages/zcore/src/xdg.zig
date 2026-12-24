@@ -101,6 +101,41 @@ pub fn configDirs(allocator: std.mem.Allocator, env: []const []const u8) error{O
     return resolveSystemDirs(allocator, env, "XDG_CONFIG_DIRS", "/etc/xdg");
 }
 
+pub fn findConfigFile(allo: std.mem.Allocator, env: []const []const u8, relativePath: []const u8) error{ OutOfMemory, InvalidSubpath }!?[]u8 {
+    var arena = std.heap.ArenaAllocator.init(allo);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var iter = std.mem.splitAny(u8, relativePath, "/");
+    while (iter.next()) |section| {
+        if (section.len == 0 or
+            std.mem.eql(u8, section, "..") or
+            std.mem.eql(u8, section, ".") or
+            std.mem.containsAtLeastScalar(u8, section, 0, 1)) return error.InvalidSubpath;
+    }
+    if (configHome(allocator, env)) |homeDir| {
+        const c_path = try std.fmt.allocPrintSentinel(allocator, "{s}/{s}", .{ homeDir, relativePath }, 0);
+        var stx: linux.Statx = undefined;
+        const rc = linux.statx(linux.AT.FDCWD, c_path.ptr, 0, .{ .TYPE = true }, &stx);
+        if (linux.errno(rc) == .SUCCESS and (stx.mode & linux.S.IFMT) == linux.S.IFREG) {
+            return try std.Io.Dir.path.join(allo, &.{ homeDir, relativePath });
+        }
+    } else |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidHome => {},
+    }
+
+    const pathList = try configDirs(allocator, env);
+    for (pathList) |path| {
+        const c_path = try std.fmt.allocPrintSentinel(allocator, "{s}/{s}", .{ path, relativePath }, 0);
+        var stx: linux.Statx = undefined;
+        const rc = linux.statx(linux.AT.FDCWD, c_path.ptr, 0, .{ .TYPE = true }, &stx);
+        if (linux.errno(rc) == .SUCCESS and (stx.mode & linux.S.IFMT) == linux.S.IFREG) {
+            return try std.Io.Dir.path.join(allo, &.{ path, relativePath });
+        }
+    }
+    return null;
+}
 fn resolveSystemDirs(allocator: std.mem.Allocator, env: []const []const u8, key: []const u8, defaultPathList: []const u8) error{OutOfMemory}![][]u8 {
     const dirs = getEnv(env, key) orelse defaultPathList;
     const pathList = try parsePathList(allocator, dirs);
