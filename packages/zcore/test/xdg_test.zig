@@ -580,3 +580,325 @@ test "Mid-lookup OutOfMemory cleans up candidate buffers" {
         }
     }
 }
+
+// Data FIle Finder
+
+test "Priority order across XDG_DATA_HOME and XDG_DATA_DIRS" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "user_data/applications");
+    try tmp.dir.createDirPath(io, "sys_high/applications");
+    try tmp.dir.createDirPath(io, "sys_low/applications");
+    try tmp.dir.createDirPath(io, "decoy_cfg/applications");
+
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "decoy_cfg/applications/term.desktop",
+        .data = "[Desktop Entry]\n",
+    });
+
+    var setup_arena = std.heap.ArenaAllocator.init(gpa);
+    defer setup_arena.deinit();
+    const arena = setup_arena.allocator();
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    const user_data = try std.Io.Dir.path.join(arena, &.{ root, "user_data" });
+    const sys_high = try std.Io.Dir.path.join(arena, &.{ root, "sys_high" });
+    const sys_low = try std.Io.Dir.path.join(arena, &.{ root, "sys_low" });
+    const decoy_cfg = try std.Io.Dir.path.join(arena, &.{ root, "decoy_cfg" });
+
+    const expected_low = try std.Io.Dir.path.join(arena, &.{ sys_low, "applications/term.desktop" });
+    const expected_high = try std.Io.Dir.path.join(arena, &.{ sys_high, "applications/term.desktop" });
+    const expected_user = try std.Io.Dir.path.join(arena, &.{ user_data, "applications/term.desktop" });
+
+    const env: [3][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_CONFIG_HOME={s}", .{decoy_cfg}),
+        try std.fmt.allocPrint(arena, "XDG_DATA_HOME={s}", .{user_data}),
+        try std.fmt.allocPrint(arena, "XDG_DATA_DIRS={s}:{s}", .{ sys_high, sys_low }),
+    };
+
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "sys_low/applications/term.desktop",
+        .data = "[Desktop Entry]\n",
+    });
+    {
+        const found = (try xdg.findDataFile(gpa, &env, "applications/term.desktop")) orelse return error.TestUnexpectedResult;
+        defer gpa.free(found);
+        try std.testing.expectEqualStrings(expected_low, found);
+    }
+
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "sys_high/applications/term.desktop",
+        .data = "[Desktop Entry]\n",
+    });
+    {
+        const found = (try xdg.findDataFile(gpa, &env, "applications/term.desktop")) orelse return error.TestUnexpectedResult;
+        defer gpa.free(found);
+        try std.testing.expectEqualStrings(expected_high, found);
+    }
+
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "user_data/applications/term.desktop",
+        .data = "[Desktop Entry]\n",
+    });
+    {
+        const found = (try xdg.findDataFile(gpa, &env, "applications/term.desktop")) orelse return error.TestUnexpectedResult;
+        defer gpa.free(found);
+        try std.testing.expectEqualStrings(expected_user, found);
+    }
+}
+
+test "Falls through to XDG_DATA_DIRS when HOME and XDG_DATA_HOME are unset" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "sys_data/applications");
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "sys_data/applications/term.desktop",
+        .data = "[Desktop Entry]\n",
+    });
+
+    var setup_arena = std.heap.ArenaAllocator.init(gpa);
+    defer setup_arena.deinit();
+    const arena = setup_arena.allocator();
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    const sys_data = try std.Io.Dir.path.join(arena, &.{ root, "sys_data" });
+    const expected = try std.Io.Dir.path.join(arena, &.{ sys_data, "applications/term.desktop" });
+
+    const env: [1][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_DATA_DIRS={s}", .{sys_data}),
+    };
+
+    const found = (try xdg.findDataFile(gpa, &env, "applications/term.desktop")) orelse return error.TestUnexpectedResult;
+    defer gpa.free(found);
+
+    try std.testing.expectEqualStrings(expected, found);
+}
+
+test "Returns null when absent from all data directories" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "user_data");
+    try tmp.dir.createDirPath(io, "sys_data");
+
+    var setup_arena = std.heap.ArenaAllocator.init(gpa);
+    defer setup_arena.deinit();
+    const arena = setup_arena.allocator();
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    const user_data = try std.Io.Dir.path.join(arena, &.{ root, "user_data" });
+    const sys_data = try std.Io.Dir.path.join(arena, &.{ root, "sys_data" });
+
+    const env: [2][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_DATA_HOME={s}", .{user_data}),
+        try std.fmt.allocPrint(arena, "XDG_DATA_DIRS={s}", .{sys_data}),
+    };
+
+    const found = try xdg.findDataFile(gpa, &env, "applications/missing.desktop");
+    try std.testing.expectEqual(@as(?[]u8, null), found);
+}
+
+// runtime dir tests
+
+test "Unset or empty XDG_RUNTIME_DIR fails without falling back to HOME" {
+    const allocator = std.testing.allocator;
+    const envA: [1][]const u8 = .{"HOME=home/fern"};
+    const envB: [2][]const u8 = .{ "HOME=home/fern", "XDG_RUNTIME_DIR=" };
+    const res1 = xdg.runtimeDir(allocator, &envA);
+    const res2 = xdg.runtimeDir(allocator, &envB);
+    try std.testing.expectError(xdg.RuntimeDirError.MissingRuntimeDir, res1);
+    try std.testing.expectError(xdg.RuntimeDirError.MissingRuntimeDir, res2);
+}
+
+test "Relative paths and interior NUL bytes return error.InvalidRuntimeDir" {
+    const allocator = std.testing.allocator;
+    const envA: [2][]const u8 = .{ "HOME=home/fern", "XDG_RUNTIME_DIR=~/run" };
+    const envB: [2][]const u8 = .{ "HOME=home/fern", "XDG_RUNTIME_DIR=run/user/1000" };
+    const envC: [2][]const u8 = .{ "HOME=home/fern", "XDG_RUNTIME_DIR=/run/user\x00/1000" };
+
+    const res1 = xdg.runtimeDir(allocator, &envA);
+    const res2 = xdg.runtimeDir(allocator, &envB);
+    const res3 = xdg.runtimeDir(allocator, &envC);
+
+    try std.testing.expectError(xdg.RuntimeDirError.InvalidRuntimeDir, res1);
+    try std.testing.expectError(xdg.RuntimeDirError.InvalidRuntimeDir, res2);
+    try std.testing.expectError(xdg.RuntimeDirError.InvalidRuntimeDir, res3);
+}
+
+test "Nonexistent path on disk returns error.RuntimeDirNotFound" {
+    const allocator = std.testing.allocator;
+    var ar = std.heap.ArenaAllocator.init(allocator);
+    const arena = ar.allocator();
+    defer ar.deinit();
+    const io = std.testing.io;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "term.desktop",
+        .data = "[Desktop Entry]\n",
+    });
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+
+    const envA: [1][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_RUNTIME_DIR={s}/missing", .{root}),
+    };
+    const envB: [1][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_RUNTIME_DIR={s}/term.desktop/sub", .{root}),
+    };
+
+    const res1 = xdg.runtimeDir(allocator, &envA);
+    const res2 = xdg.runtimeDir(allocator, &envB);
+
+    try std.testing.expectError(xdg.RuntimeDirError.RuntimeDirNotFound, res1);
+    try std.testing.expectError(xdg.RuntimeDirError.RuntimeDirNotFound, res2);
+}
+
+test "Regular files and symlinks return error.NotDirectory" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var setup_arena = std.heap.ArenaAllocator.init(gpa);
+    defer setup_arena.deinit();
+    const arena = setup_arena.allocator();
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "reg_file",
+        .data = "",
+    });
+    try tmp.dir.createDirPath(io, "real_dir");
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    const reg_file_c = try std.fmt.allocPrintSentinel(arena, "{s}/reg_file", .{root}, 0);
+    const real_dir_c = try std.fmt.allocPrintSentinel(arena, "{s}/real_dir", .{root}, 0);
+    const link_dir = try std.fmt.allocPrint(arena, "{s}/link_dir", .{root});
+
+    try std.testing.expectEqual(
+        .SUCCESS,
+        std.os.linux.errno(std.os.linux.fchmodat(std.os.linux.AT.FDCWD, reg_file_c.ptr, 0o700)),
+    );
+    try std.testing.expectEqual(
+        .SUCCESS,
+        std.os.linux.errno(std.os.linux.fchmodat(std.os.linux.AT.FDCWD, real_dir_c.ptr, 0o700)),
+    );
+
+    try tmp.dir.symLink(io, real_dir_c, "link_dir", .{});
+
+    const env_file: [1][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_RUNTIME_DIR={s}", .{reg_file_c}),
+    };
+    const env_link: [1][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_RUNTIME_DIR={s}", .{link_dir}),
+    };
+
+    try std.testing.expectError(xdg.RuntimeDirError.NotDirectory, xdg.runtimeDir(gpa, &env_file));
+    try std.testing.expectError(xdg.RuntimeDirError.NotDirectory, xdg.runtimeDir(gpa, &env_link));
+}
+
+test "Directory owned by a different UID returns error.InvalidOwnership" {
+    if (std.os.linux.geteuid() == 0) return error.SkipZigTest;
+
+    const env: [1][]const u8 = .{"XDG_RUNTIME_DIR=/etc"};
+    try std.testing.expectError(
+        xdg.RuntimeDirError.InvalidOwnership,
+        xdg.runtimeDir(std.testing.allocator, &env),
+    );
+}
+
+test "Permissions other than exact 0o700 return error.InvalidPermissions" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var setup_arena = std.heap.ArenaAllocator.init(gpa);
+    defer setup_arena.deinit();
+    const arena = setup_arena.allocator();
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "rt_dir");
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    const rt_dir_c = try std.fmt.allocPrintSentinel(arena, "{s}/rt_dir", .{root}, 0);
+    defer _ = std.os.linux.fchmodat(std.os.linux.AT.FDCWD, rt_dir_c.ptr, 0o700);
+
+    const env: [1][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_RUNTIME_DIR={s}", .{rt_dir_c}),
+    };
+
+    const modes = [_]std.os.linux.mode_t{ 0o755, 0o750, 0o770, 0o500, 0o1700 };
+    for (modes) |mode| {
+        try std.testing.expectEqual(
+            .SUCCESS,
+            std.os.linux.errno(std.os.linux.fchmodat(std.os.linux.AT.FDCWD, rt_dir_c.ptr, mode)),
+        );
+        try std.testing.expectError(
+            xdg.RuntimeDirError.InvalidPermissions,
+            xdg.runtimeDir(gpa, &env),
+        );
+    }
+}
+
+test "Valid 0o700 directory trims trailing slashes and handles OutOfMemory cleanly" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var setup_arena = std.heap.ArenaAllocator.init(gpa);
+    defer setup_arena.deinit();
+    const arena = setup_arena.allocator();
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "rt_dir");
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", arena);
+    const rt_dir_c = try std.fmt.allocPrintSentinel(arena, "{s}/rt_dir", .{root}, 0);
+
+    try std.testing.expectEqual(
+        .SUCCESS,
+        std.os.linux.errno(std.os.linux.fchmodat(std.os.linux.AT.FDCWD, rt_dir_c.ptr, 0o700)),
+    );
+
+    const env: [1][]const u8 = .{
+        try std.fmt.allocPrint(arena, "XDG_RUNTIME_DIR={s}///", .{rt_dir_c}),
+    };
+
+    {
+        const resolved = try xdg.runtimeDir(gpa, &env);
+        defer gpa.free(resolved);
+        try std.testing.expectEqualStrings(rt_dir_c, resolved);
+    }
+
+    var fail_index: usize = 0;
+    while (true) : (fail_index += 1) {
+        var failing = std.testing.FailingAllocator.init(gpa, .{
+            .fail_index = fail_index,
+        });
+        const alloc = failing.allocator();
+
+        if (xdg.runtimeDir(alloc, &env)) |resolved| {
+            defer alloc.free(resolved);
+            try std.testing.expect(!failing.has_induced_failure);
+            try std.testing.expect(fail_index > 0);
+            try std.testing.expectEqualStrings(rt_dir_c, resolved);
+            break;
+        } else |err| {
+            try std.testing.expectEqual(xdg.RuntimeDirError.OutOfMemory, err);
+        }
+    }
+}
